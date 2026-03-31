@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>HireAI</title>
+
+    <!-- Tailwind + DaisyUI -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdn.jsdelivr.net/npm/daisyui@5" rel="stylesheet" />
+
+    <!-- Markdown -->
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+
+    <!-- Your CSS -->
+
+
+    <!-- Tailwind runtime -->
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+</head>
+
+<body class="bg-slate-100 min-h-screen">
+
+<!-- API KEY MODAL -->
+<div id="apiModal" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+    <div class="bg-white p-6 rounded-xl w-96 shadow-xl">
+        <h2 class="text-xl font-bold mb-4">Enter OpenAI API Key</h2>
+        <input id="apiKeyInput" class="w-full border p-2 mb-4 rounded" placeholder="sk-..." />
+        <button onclick="saveKey()" class="w-full bg-indigo-600 text-white py-2 rounded-lg">
+            Save
+        </button>
+    </div>
+</div>
+
+<div class="max-w-6xl mx-auto p-6">
+
+    <div class="flex justify-between items-center mb-6">
+        <!-- Optional logo -->
+        <!-- <img src="HireAI.png" class="h-10"> -->
+        <h1 class="text-2xl font-bold text-indigo-600">HireAI</h1>
+
+        <button onclick="createProcess()" class="bg-indigo-600 text-white px-4 py-2 rounded-lg shadow">
+            + New Process
+        </button>
+    </div>
+
+    <div id="processContainer" class="space-y-6"></div>
+
+</div>
+
+<!-- 🔥 MODULE SCRIPT -->
+<script type="module">
+
+import { codeToHtml } from 'https://esm.sh/shiki@3.0.0'
+
+const API_URL = "http://127.0.0.1:8000";
+let apiKey = "";
+let processState = {};
+
+// ================= API KEY =================
+function checkKey() {
+    const stored = localStorage.getItem("HireAI_api_key");
+
+    if (!stored) {
+        document.getElementById("apiModal").style.display = "flex";
+    } else {
+        apiKey = stored;
+        document.getElementById("apiModal").style.display = "none";
+    }
+}
+
+// 🔥 FIX: make global
+window.saveKey = function () {
+    const key = document.getElementById("apiKeyInput").value;
+    if (!key) return alert("Enter API key");
+
+    localStorage.setItem("HireAI_api_key", key);
+    apiKey = key;
+
+    document.getElementById("apiModal").style.display = "none";
+}
+
+checkKey();
+
+// ================= CREATE PROCESS =================
+window.createProcess = function () {
+    const id = Date.now();
+
+    processState[id] = {
+        models: [],
+        tasks: [],
+        custom: "",
+        loaded: false
+    };
+
+    document.getElementById("processContainer").insertAdjacentHTML("beforeend", `
+        <div id="process-${id}" class="bg-white rounded-xl shadow p-6 space-y-4">
+
+            <div class="flex justify-between items-center">
+                <h2 class="text-xl font-bold text-indigo-600">Process</h2>
+                <button onclick="closeProcess(${id})" class="text-red-500">✕</button>
+            </div>
+
+            <div class="grid grid-cols-2 gap-4">
+
+                <div class="border p-4 rounded-lg">
+                    <h3 class="font-semibold mb-2">Models</h3>
+
+                    <label>
+                        <input type="checkbox" value="gpt-3.5-turbo" onchange="toggleModel(this, ${id})">
+                        gpt-3.5-turbo
+                    </label><br>
+
+                    <label>
+                        <input type="checkbox" value="gpt-4o-mini" onchange="toggleModel(this, ${id})">
+                        gpt-4o-mini
+                    </label>
+                </div>
+
+                <div class="border p-4 rounded-lg flex items-center justify-center">
+                    <button onclick="loadTasks(${id})" class="bg-gray-200 px-4 py-2 rounded">
+                        Load UI/UX Tasks
+                    </button>
+                </div>
+
+            </div>
+
+            <div id="taskSection-${id}" class="hidden border p-4 rounded-lg">
+
+                <h3 class="font-semibold mb-2">Tasks</h3>
+                <div id="tasks-${id}"></div>
+
+                <textarea id="custom-${id}" class="w-full border p-2 mt-2"
+                    oninput="updateCustom(${id})"></textarea>
+
+                <button id="btn-${id}" disabled onclick="runProcess(${id})"
+                    class="w-full bg-indigo-600 text-white mt-2 py-2">
+                    Run
+                </button>
+
+            </div>
+
+            <div id="result-${id}"></div>
+
+        </div>
+    `);
+}
+
+// ================= CLOSE =================
+window.closeProcess = function(id) {
+    document.getElementById(`process-${id}`)?.remove();
+    delete processState[id];
+}
+
+// ================= STATE =================
+window.toggleModel = function(el, id) {
+    const s = processState[id];
+    if (el.checked) s.models.push(el.value);
+    else s.models = s.models.filter(m => m !== el.value);
+    updateBtn(id);
+}
+
+window.toggleTask = function(el, id) {
+    const s = processState[id];
+
+    if (el.checked) s.tasks.push(el.value);
+    else s.tasks = s.tasks.filter(t => t !== el.value);
+
+    updateBtn(id);
+}
+
+window.updateCustom = function(id) {
+    processState[id].custom =
+        document.getElementById(`custom-${id}`).value;
+    updateBtn(id);
+}
+
+function updateBtn(id) {
+    const s = processState[id];
+    document.getElementById(`btn-${id}`).disabled =
+        s.models.length === 0 ||
+        (s.tasks.length === 0 && !s.custom.trim());
+}
+
+// ================= LOAD TASKS =================
+window.loadTasks = async function(id) {
+    const res = await fetch(`${API_URL}/tasks/UIUX`);
+    const data = await res.json();
+
+    let html = "";
+
+    data.tasks.forEach(t => {
+        html += `
+            <label class="block border p-2 mb-2 rounded hover:bg-gray-50 cursor-pointer">
+                <input type="checkbox"
+                    value="${t.prompt}"
+                    onchange="toggleTask(this, ${id})">
+                ${t.prompt}
+            </label>
+        `;
+    });
+
+    document.getElementById(`tasks-${id}`).innerHTML = html;
+    document.getElementById(`taskSection-${id}`).classList.remove("hidden");
+
+    processState[id].loaded = true;
+}
+
+// ================= CODE RENDER =================
+async function renderWithHighlight(text) {
+
+    const regex = /```(\w+)?\n([\s\S]*?)```/g
+    let result = ""
+    let lastIndex = 0
+    let match
+
+    while ((match = regex.exec(text)) !== null) {
+
+        const [full, lang, code] = match
+
+        result += marked.parse(text.slice(lastIndex, match.index))
+
+        try {
+            const highlighted = await codeToHtml(code, {
+                lang: lang || "plaintext",
+                theme: "vitesse-dark"
+            })
+
+            result += highlighted
+        } catch {
+            result += `<pre>${code}</pre>`
+        }
+
+        lastIndex = match.index + full.length
+    }
+
+    result += marked.parse(text.slice(lastIndex))
+    return result
+}
+
+// ================= RUN =================
+window.runProcess = async function(id) {
+
+    const s = processState[id];
+    const resultDiv = document.getElementById(`result-${id}`);
+
+    let tasks = [...s.tasks];
+    if (s.custom.trim()) tasks.push(s.custom.trim());
+
+    resultDiv.innerHTML = '<div class="grid place-items-center h-32"><span class="loading loading-bars loading-xl"></span></div>';
+
+    let html = "";
+
+    for (let task of tasks) {
+
+        const res = await fetch(`${API_URL}/evaluate`, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "x-api-key": apiKey
+            },
+            body: JSON.stringify({
+                job: "UIUX",
+                task: task,
+                models: s.models
+            })
+        });
+
+        const data = await res.json();
+
+        html += `
+            <div class="border p-4 rounded-lg bg-white shadow">
+                <div class="font-bold text-indigo-600 mb-2">Task</div>
+                <div class="mb-3">${task}</div>
+        `;
+
+        for (let r of data.responses) {
+
+            const rid = "resp-" + Math.random();
+
+            html += `
+                <div class="border p-3 mb-2 rounded bg-gray-50">
+                    <div class="font-bold text-blue-600 text-xl">${r.model}</div>
+                    <div class="text-purple-600/75">⏱ ${r.time}s</div>
+                    <div id="${rid}"></div>
+                </div>
+            `;
+
+            setTimeout(async () => {
+                const el = document.getElementById(rid);
+                if (el) {
+                    el.innerHTML = await renderWithHighlight(r.response);
+                }
+            }, 0);
+        }
+
+        if (data.ranking?.winner) {
+            html += `
+                <div class="bg-green-100 p-2 rounded mt-2">
+                    Winner: ${data.ranking.winner}
+                </div>
+
+                <div class="bg-blue-100 p-2 rounded mt-2">
+                    Reason - ${data.ranking.reason}
+                </div>
+            `;
+        }
+
+        html += "</div>";
+    }
+
+    resultDiv.innerHTML = html;
+}
+
+</script>
+
+</body>
+</html>
